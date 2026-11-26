@@ -33,11 +33,12 @@ ROLE_PERMISSIONS = {
         "finance.settings.edit", "budget.approve", "controls.*", "receivables.customer.delete",
     },
     "sales": {"sales.invoice.view", "sales.invoice.create", "receivables.view", "inventory.view", "receivables.customer.delete"},
-    # Operations read supplier bills and balances (stock orders are received on the bill),
-    # but do not record them.
-    "ops": {"inventory.*", "reports.view", "payables.view"},
-    "operations": {"inventory.*", "reports.view", "payables.view"},
-    "procurement": {"inventory.view", "reports.view", "payables.view"},
+    # Operations read supplier bills and balances (stock orders are received on the bill)...
+    # ...and record the supplier's invoice for what they bought (Stock Orders & Purchases -> Record supplier
+    # invoice, client 25 Nov). Paying it and voiding it stay with Finance.
+    "ops": {"inventory.*", "reports.view", "payables.view", "payables.bill.create"},
+    "operations": {"inventory.*", "reports.view", "payables.view", "payables.bill.create"},
+    "procurement": {"inventory.view", "reports.view", "payables.view", "payables.bill.create"},
     # Quality assurance acts on stock through ACE Books: recalls (batch frozen, buyers traced),
     # batch release/quarantine and expiry write-offs (a second person approves those).
     "quality_assurance": {"inventory.view", "inventory.recall.create", "inventory.batch.edit", "inventory.receipt.create", "inventory.product.create",

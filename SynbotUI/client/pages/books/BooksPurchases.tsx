@@ -260,7 +260,7 @@ function ReceivedForBill({ supplier, onFill }: { supplier: Dict | null; onFill: 
   );
 }
 
-function BillForm({ open, onClose, preset }: { open: boolean; onClose: (id?: string) => void; preset?: { id: string; name: string } | null }) {
+export function BillForm({ open, onClose, preset }: { open: boolean; onClose: (id?: string) => void; preset?: { id: string; name: string } | null }) {
   const qc = useQueryClient();
   const [supplier, setSupplier] = useState<Dict | null>(null);
   const [f, setF] = useState({ supplier_invoice_number: "", bill_date: today(), due_date: "", notes: "" });

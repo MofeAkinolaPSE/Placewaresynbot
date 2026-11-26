@@ -65,9 +65,17 @@ def last_invoice(conn, entity_id: str):
                              AND account_code IN (SELECT a.code FROM fin_account_mappings m JOIN fin_accounts a ON a.id=m.account_id
                                                   WHERE m.legal_entity_id=%s AND m.mapping_key='AR_CONTROL')
                            GROUP BY reference, txn_date ORDER BY txn_date DESC LIMIT 1""", (entity_id, str(floor - 1), entity_id))
-    if ace and (not sage or int(ace["number"]) >= int(sage["number"])):
-        return {**ace, "source": "ace"}
-    return {**sage, "source": "sage"} if sage else None
+    # Frontdesk invoices take their number when raised, before Finance approves and posts them - the last one
+    # raised may still be waiting for Finance (client, 12 Nov: "last invoice 53542 on 07 Oct" while 53569 existed)
+    fd = q1(conn, r"""SELECT f.invoice_number AS number, (f.created_at AT TIME ZONE 'Africa/Lagos')::date AS date,
+                             f.customer_name AS customer, f.grand_total AS total, f.id::text AS frontdesk_id, f.status
+                      FROM frontdesk_invoices f
+                      WHERE f.legal_entity_id=%s AND f.status <> 'cancelled' AND f.invoice_number ~ '^[1-9][0-9]{3,6}$'
+                      ORDER BY f.invoice_number::bigint DESC, f.created_at DESC LIMIT 1""", (entity_id,))
+    found = [(int(r["number"]), i, {**r, "source": src}) for i, (r, src) in enumerate(((ace, "ace"), (fd, "frontdesk"), (sage, "sage"))) if r]
+    if not found:
+        return None
+    return max(found, key=lambda t: (t[0], -t[1]))[2]
 
 
 NOT_SET = "Not set yet"

@@ -263,7 +263,7 @@ def search_items(
     try:
         rows = (
             db.table("v_inventory")
-            .select("sku,name,category,current_stock,company_id,selling_price,batch_number,expiry_date")
+            .select("sku,name,category,current_stock,company_id,selling_price,batch_number,expiry_date,is_active")
             .ilike("name", f"%{q}%")
             .limit(pool)
             .execute()
@@ -273,7 +273,7 @@ def search_items(
         if len(rows) < pool:
             sku_rows = (
                 db.table("v_inventory")
-                .select("sku,name,category,current_stock,company_id,selling_price,batch_number,expiry_date")
+                .select("sku,name,category,current_stock,company_id,selling_price,batch_number,expiry_date,is_active")
                 .ilike("sku", f"%{q}%")
                 .limit(pool - len(rows))
                 .execute()
@@ -283,6 +283,8 @@ def search_items(
             seen = {r["sku"] for r in rows}
             rows.extend(r for r in sku_rows if r["sku"] not in seen)
         rows.extend(_books_only_items(q, {r["sku"] for r in rows}))
+        # an item made inactive in Maintain is not offered on invoices
+        rows = [r for r in rows if r.get("is_active") is not False]
         return {"data": _with_batch_details(_rank_for_sale(rows)[:limit])}
     except Exception as e:
         logging.error(f"Inventory search error: {e}")

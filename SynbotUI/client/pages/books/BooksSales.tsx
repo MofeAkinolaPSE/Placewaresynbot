@@ -110,7 +110,7 @@ function InvoiceRegister() {
     <Section title={`Invoice register${data ? ` (${data.count})` : ""}`} actions={<><ClearVoidedButton cleared={v.cleared} count={v.voidedCount} onToggle={v.toggle} /><CsvButton filename={`invoice-register-${range.from}-to-${range.to}.csv`} rows={data?.rows} /></>}>
       {data && (
         <div className="mb-3 flex flex-wrap items-center gap-x-6 gap-y-1 rounded-lg border bg-muted/30 px-3 py-2 text-sm">
-          {data.last_invoice && <span>Last invoice raised: <strong className="font-mono">{data.last_invoice.number}</strong> on {fmtDate(data.last_invoice.date)}{data.last_invoice.customer ? ` · ${data.last_invoice.customer}` : ""}</span>}
+          {data.last_invoice && <span>Last invoice raised: <strong className="font-mono">{data.last_invoice.number}</strong> on {fmtDate(data.last_invoice.date)}{data.last_invoice.customer ? ` · ${data.last_invoice.customer}` : ""}{data.last_invoice.source === "frontdesk" && !["finance_approved", "dispatched", "completed"].includes(data.last_invoice.status) ? " (awaiting Finance)" : ""}</span>}
           <span>Next invoice: <strong className="font-mono">{data.next_invoice_number}</strong>
             {data.next_invoice_set === false && <>
               {" "}<span className="text-muted-foreground">- follows this branch's Sage numbers once its data is loaded</span>
