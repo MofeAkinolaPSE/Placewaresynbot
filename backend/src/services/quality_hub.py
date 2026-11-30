@@ -252,7 +252,8 @@ def initiate_recall(user: Dict[str, Any], data: Dict[str, Any]) -> Dict[str, Any
                    str(user.get("sub") or ""), data.get("severity") or "major", bool(data.get("nafdac_notified")),
                    (fin or {}).get("id"), _d(data.get("expected_return_date")) or _today() + dt.timedelta(days=14)))
         if fin:
-            notify_recall(conn, f"Recall {rid} opened by Quality ({fin['recall_number']} in ACE Books)", _recall_note(fin), str(user.get("sub") or ""))
+            notify_recall(conn, f"Recall {rid} opened by Quality ({fin['recall_number']} in ACE Books)", _recall_note(fin), str(user.get("sub") or ""),
+                          recall_id=str(fin["id"]))
         _audit_log(conn, user, "recall_initiated", "recall_case", row["id"],
                    {"recall_id": rid, "fin_recall": (fin or {}).get("recall_number"), "batch": row and (b or {}).get("batch_number")})
         # A customer bringing the batch back (e.g. "we wanted three, they brought five"): record the
@@ -270,7 +271,7 @@ def initiate_recall(user: Dict[str, Any], data: Dict[str, Any]) -> Dict[str, Any
 RECALL_TEAMS = ["quality_assurance", "qa", "finance", "management", "admin"]
 
 
-def notify_recall(conn, title: str, body: str, actor: Optional[str]) -> None:
+def notify_recall(conn, title: str, body: str, actor: Optional[str], recall_id: Optional[str] = None) -> None:
     """Tell Quality and Finance about a recall, whichever side opened or voided it (bell + inbox,
     link to the recall). Never blocks the recall: a failure is rolled back to a savepoint."""
     try:
@@ -280,7 +281,10 @@ def notify_recall(conn, title: str, body: str, actor: Optional[str]) -> None:
             cur.execute("SAVEPOINT recall_notify")
         ids = [r["id"] for r in q(conn, "SELECT id::text AS id FROM placeware_users WHERE is_active AND roles && %s", (RECALL_TEAMS,))
                if r["id"] != str(actor or "")]
-        notify(conn, ids, "recall", "action", title, body, "path", "/quality-control?tab=recalls", actor)
+        # opens the recall itself; resolves itself once the recall is closed or voided
+        path = f"/quality-control?tab=recalls&open=recall:{recall_id}" if recall_id else "/quality-control?tab=recalls"
+        notify(conn, ids, "recall", "action", title, body, "path", path, actor,
+               subject_type="recall" if recall_id else None, subject_id=str(recall_id) if recall_id else None)
         with conn.cursor() as cur:
             cur.execute("RELEASE SAVEPOINT recall_notify")
     except Exception:
@@ -315,7 +319,7 @@ def case_for_fin_recall(conn, fin: Dict[str, Any], actor: Optional[str], data: O
               data.get("scope") or "voluntary", data.get("regulatory_authority") or "NAFDAC", json.dumps(dist, default=str),
               str(actor or ""), data.get("severity") or "major", bool(data.get("nafdac_notified")), fin["id"],
               _d(data.get("expected_return_date")) or _today() + dt.timedelta(days=14)))
-    notify_recall(conn, f"Recall {rid} opened in ACE Books ({fin['recall_number']})", _recall_note(fin), actor)
+    notify_recall(conn, f"Recall {rid} opened in ACE Books ({fin['recall_number']})", _recall_note(fin), actor, recall_id=str(fin["id"]))
     return row["id"]
 
 
@@ -803,10 +807,13 @@ def calendar_feed(date_from: dt.date, date_to: dt.date, include_expiry: bool = T
             add("batch", b["id"], b["expected_arrival_date"], f"Incoming batch: {b['product_name']}",
                 f"batch {b['batch_number']}{' · ' + format(float(b['quantity']), 'g') + ' units' if b['quantity'] else ''}"
                 f"{' · received, awaiting QC release' if b['fin_batch_id'] else ''}", "awaiting QC", link="/quality-control?tab=release")
-        for r in q(conn, """SELECT id::text AS id, recall_id, product_name, batch_number, expected_return_date, status FROM recall_cases
+        for r in q(conn, """SELECT id::text AS id, recall_id, product_name, batch_number, expected_return_date, status,
+                                   fin_recall_id::text AS fin_recall_id FROM recall_cases
                             WHERE status IN ('initiated','in_progress')"""):
             add("recall", r["id"], r["expected_return_date"], f"Recall {r['recall_id']}: {r['product_name']}",
-                f"batch {r['batch_number']} · stock due back", r["status"].replace("_", " "), link="/quality-control?tab=recalls", tone="danger")
+                f"batch {r['batch_number']} · stock due back", r["status"].replace("_", " "),
+                link=f"/quality-control?tab=recalls&open=recall:{r['fin_recall_id']}" if r["fin_recall_id"] else "/quality-control?tab=recalls",
+                tone="danger")
         for a in q(conn, """SELECT id::text AS id, audit_type, department, scheduled_date, status, assigned_to FROM audit_schedule
                             WHERE status IN ('scheduled','in_progress','overdue')"""):
             add("audit", a["id"], a["scheduled_date"], f"Audit: {a['audit_type']}", f"{a['department']}{' · ' + a['assigned_to'] if a['assigned_to'] else ''}",

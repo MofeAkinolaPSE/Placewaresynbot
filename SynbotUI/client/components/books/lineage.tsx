@@ -8,8 +8,8 @@
  * sheets, so an invoice / bill / receipt looks and links the same everywhere.
  * Migrated (opening) documents show their line detail from the Sage journals.
  */
-import { ReactNode, useCallback, useMemo, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { ArrowUpRight, ChevronLeft, Pencil, Printer, Search } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -38,6 +38,24 @@ const TITLES: Record<string, string> = {
 export function DrillProvider({ children }: { children: ReactNode }) {
   const [stack, setStack] = useState<DrillTarget[]>([]);
   const open = useCallback((t: DrillTarget) => setStack((s) => (s.length && s[s.length - 1].type === t.type && s[s.length - 1].id === t.id ? s : [...s, t])), []);
+  // A link with ?open=<type>:<id> (an inbox or phone notification: "Invoice 53605 is waiting for your approval")
+  // opens that record's panel on arrival - not just the page it lives on. Only the outermost provider (the one
+  // around every page, in Layout) acts on it, so the panel opens once.
+  const outer = useContext(DrillContext) === null;
+  const location = useLocation();
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (!outer) return;
+    const params = new URLSearchParams(location.search);
+    const want = params.get("open");
+    if (!want) return;
+    const at = want.indexOf(":");
+    const type = want.slice(0, at), id = want.slice(at + 1);
+    if (at > 0 && id && type in TITLES) setStack([{ type: type as DrillTarget["type"], id }]);
+    params.delete("open");
+    const rest = params.toString();
+    navigate({ pathname: location.pathname, search: rest ? `?${rest}` : "" }, { replace: true });
+  }, [outer, location.search]); // eslint-disable-line react-hooks/exhaustive-deps
   const ctx = useMemo(() => ({ open }), [open]);
   const top = stack[stack.length - 1];
   return (

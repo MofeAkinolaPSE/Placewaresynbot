@@ -6,8 +6,8 @@
  * reads ACE Books (stock, dated sales, supplier bills) - never the retired Sage
  * "purchase order" snapshot, which was really the supplier-invoice history.
  */
-import { ReactNode, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { ReactNode, useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowUpRight, Loader2, PackagePlus, ShoppingCart, Truck, Wallet } from "lucide-react";
 import { toast } from "sonner";
@@ -306,10 +306,26 @@ export function StockOrdersList({ compact = false }: { compact?: boolean }) {
   const [filter, setFilter] = useState("open");
   const { data = [], isLoading } = useQuery({
     queryKey: ["stock-orders", filter],
-    queryFn: () => api.procurement.stockOrders(filter === "open" ? undefined : filter),
+    queryFn: () => api.procurement.stockOrders(filter === "open" || filter === "all" ? undefined : filter),
   });
   const rows = filter === "open" ? data.filter((o: Dict) => ["recommended", "approved", "ordered"].includes(o.status)) : data;
   const [picked, setPicked] = useState<Dict | null>(null);
+  // ?order=<id> (from My Workspace: "Stock order to place", "Delivery due") opens that order
+  const [params, setParams] = useSearchParams();
+  const wanted = params.get("order");
+  useEffect(() => {
+    if (!wanted || isLoading) return;
+    const hit = data.find((o: Dict) => String(o.id) === wanted);
+    if (hit) {
+      setPicked(hit);
+    } else if (filter !== "all") {
+      setFilter("all");   // look through every order, not only those in progress
+      return;
+    }
+    const p = new URLSearchParams(params);
+    p.delete("order");
+    setParams(p, { replace: true });
+  }, [wanted, isLoading, data, filter]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="space-y-3">
       {!compact && (

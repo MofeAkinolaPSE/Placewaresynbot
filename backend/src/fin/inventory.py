@@ -863,7 +863,7 @@ def void_recall(conn, ctx, recall_id: str, reason: str) -> Dict[str, Any]:
     ex(conn, "UPDATE recall_cases SET status='voided', resolved_at=now(), updated_at=now() WHERE fin_recall_id=%s", (recall_id,))
     from src.services.quality_hub import notify_recall
     notify_recall(conn, f"Recall {r['recall_number']} voided", f"{r.get('product_name') or r['sku']} batch {r['batch_number']} "
-                  f"is sellable again. Reason: {reason}", ctx.actor_id)
+                  f"is sellable again. Reason: {reason}", ctx.actor_id, recall_id=str(recall_id))
     audit.record(conn, ctx, "RECALL_VOIDED", "recall", recall_id, ref=r["recall_number"], reason=reason,
                  metadata={"batch": r["batch_number"], "batch_released": True})
     return get_recall(conn, ctx.entity_id, recall_id)

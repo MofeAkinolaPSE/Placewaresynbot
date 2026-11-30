@@ -56,7 +56,7 @@ export function DayPanel({ day, prefs }: { day: Dict; prefs: Dict }) {
     if (n.link_type === "task") ws.openTask(n.link_id);
     else if (n.link_type === "request") ws.openRequest(n.link_id);
     else if (n.link_type === "message") ws.chat(n.link_id);
-    else if (n.link_type === "path" && n.link_id) window.location.hash = n.link_id;
+    else if ((n.link_type === "path" || n.link_type === "page") && n.link_id) window.location.hash = n.link_id;
   };
   return (
     <div className="space-y-4">
@@ -293,7 +293,8 @@ export function InboxPanel() {
     if (x.link_type === "task") ws.openTask(x.link_id);
     else if (x.link_type === "request") ws.openRequest(x.link_id);
     else if (x.link_type === "message") ws.chat(x.link_id);
-    else if (x.link_type === "path" && x.link_id) window.location.hash = x.link_id;
+    // a page link opens the record's own panel when it names one (?open=frontdesk:<id>)
+    else if ((x.link_type === "path" || x.link_type === "page") && x.link_id) window.location.hash = x.link_id;
   };
   const incoming: Dict[] = r.data?.incoming ?? [];
   const outgoing: Dict[] = r.data?.outgoing ?? [];
@@ -314,7 +315,11 @@ export function InboxPanel() {
               <button key={x.id} onClick={() => open(x)} className={`flex w-full gap-3 px-3 py-2.5 text-left hover:bg-muted/40 ${x.read_at ? "opacity-70" : ""}`}>
                 <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${x.read_at ? "bg-transparent" : "bg-current"} ${LEVEL_TONE[x.level]}`} />
                 <span className="min-w-0 flex-1">
-                  <span className={`block text-sm ${x.read_at ? "" : "font-medium"}`}>{x.title}</span>
+                  <span className={`block text-sm ${x.read_at ? "" : "font-medium"}`}>
+                    {x.title}
+                    {/* dealt with (approved, voided, completed, answered...) - no longer waiting for anyone */}
+                    {x.resolved_at && <span className="ml-2 rounded-full bg-emerald-500/15 px-2 py-0.5 align-middle text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">Done</span>}
+                  </span>
                   {x.body && <span className="block truncate text-xs text-muted-foreground">“{x.body}”</span>}
                   <span className="text-[11px] text-muted-foreground">{x.actor_name} · {ago(x.created_at)}</span>
                 </span>

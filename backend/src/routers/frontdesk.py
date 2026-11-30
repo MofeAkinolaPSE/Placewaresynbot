@@ -62,12 +62,13 @@ def _signer_name(user: dict, typed: Optional[str] = None) -> str:
     return (typed or "").strip() or user.get("email") or str(uid)
 
 
-def _notify_roles(roles: set, title: str, body: str, path: str, actor: Optional[str], kind: str = "frontdesk") -> None:
+def _notify_roles(roles: set, title: str, body: str, path: str, actor: Optional[str], kind: str = "frontdesk",
+                  subject: Optional[tuple] = None) -> None:
     """In-app notification (inbox + bell) to everyone holding one of these roles who works in this branch."""
     try:
         from src import branch
         from src.fin.db import tx, q
-        from src.services.staff_workspace import notify
+        from src.services.staff_workspace import notify, resolve_subject
         e = branch.current()
         with tx() as conn:
             if e:
@@ -77,7 +78,10 @@ def _notify_roles(roles: set, title: str, body: str, path: str, actor: Optional[
             else:
                 ids = [r["id"] for r in q(conn, "SELECT id::text AS id FROM placeware_users WHERE is_active AND roles && %s",
                                           (list(roles),))]
-            notify(conn, ids, kind, "action", branch.tag(title, e), body, "path", branch.link(path, e), actor)
+            if subject:
+                resolve_subject(conn, *subject)   # an earlier "waiting for you" about the same record gives way to this one
+            notify(conn, ids, kind, "action", branch.tag(title, e), body, "path", branch.link(path, e), actor,
+                   subject_type=subject[0] if subject else None, subject_id=subject[1] if subject else None)
     except Exception as exc:  # a notification must never block the workflow
         logger.warning("frontdesk notification failed: %s", exc)
 
@@ -103,7 +107,10 @@ def _notify_finance_waiting(created: dict, actor_id: Optional[str], modified: bo
     _notify_roles(FINANCE_APPROVERS,
                   f"Invoice {number} for {who} {'was changed and ' if modified else ''}is waiting for your approval",
                   f"Total ₦{grand_total(created):,.2f}. Approve it to post it to ACE Books.",
-                  "/finance/books/sales", actor_id, kind="finance_approval")
+                  # opens the invoice itself (its panel, with Approve), not just the register
+                  f"/finance/books/sales?tab=register&open=frontdesk:{created.get('id')}" if created.get("id") else "/finance/books/sales?tab=register",
+                  actor_id, kind="finance_approval",
+                  subject=("frontdesk_invoice", str(created["id"])) if created.get("id") else None)
 
 
 def _release_frontdesk_numbers(walk_in_id: str, actor: Optional[str]) -> None:
@@ -772,6 +779,13 @@ async def finance_approval(
     except Exception:
         pass
 
+    # the "waiting for your approval" items about this invoice are done - for every approver, at once
+    try:
+        from starlette.concurrency import run_in_threadpool as _rt
+        from src.services.staff_workspace import sweep_resolved
+        await _rt(sweep_resolved)
+    except Exception as exc:
+        logger.warning("clearing approval notifications failed: %s", exc)
     await _broadcast_frontdesk(
         "invoice_finance_approved" if payload.approved else "invoice_finance_rejected",
         invoice_id, walk_in_id, new_status,

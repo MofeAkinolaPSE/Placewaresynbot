@@ -134,15 +134,22 @@ def journal(conn, user_id: str, kind: str, summary: str, entity_type: Optional[s
 
 
 def notify(conn, user_ids: Iterable[Optional[str]], kind: str, level: str, title: str, body: Optional[str] = None,
-           link_type: Optional[str] = None, link_id: Optional[str] = None, actor: Optional[str] = None) -> int:
+           link_type: Optional[str] = None, link_id: Optional[str] = None, actor: Optional[str] = None,
+           subject_type: Optional[str] = None, subject_id: Optional[str] = None) -> int:
+    """`subject_type` / `subject_id`: the record the notification is about (frontdesk_invoice, recall, ...). Once that
+    record is dealt with, the notification resolves itself for everyone (sweep_resolved). Tasks and requests are
+    their own subject (link_type / link_id)."""
+    if not subject_id and link_type in ("task", "request") and link_id:
+        subject_type, subject_id = link_type, str(link_id)
     n = 0
     told = []
     for uid in {str(u) for u in user_ids if u and _is_uuid(u)}:
         if actor and uid == str(actor):
             continue
-        ex(conn, """INSERT INTO staff_notifications (user_id, kind, level, title, body, link_type, link_id, actor)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
-           (uid, kind, level, title[:300], (body or "")[:1000] or None, link_type, link_id, actor))
+        ex(conn, """INSERT INTO staff_notifications (user_id, kind, level, title, body, link_type, link_id, actor, subject_type, subject_id)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+           (uid, kind, level, title[:300], (body or "")[:1000] or None, link_type, link_id, actor, subject_type,
+            str(subject_id) if subject_id else None))
         told.append(uid)
         n += 1
     # Things to act on also go to the person's phone / desktop if they turned notifications on (client, 6 Nov).
@@ -721,7 +728,7 @@ def _r_stock_approve(user) -> List[Dict[str, Any]]:
                           FROM replenishment_requests r LEFT JOIN fin_products fp ON fp.sku=r.sku
                           WHERE r.status IN ('recommended','approved') ORDER BY r.created_at""")
     return [_item(r["id"], f"Stock order to place: {r['name']}", f"{float(r['requested_qty']):g} units requested",
-                  link="/operations/purchase-orders?tab=orders", entity_type="stock_order") for r in rows]
+                  link=f"/operations/purchase-orders?tab=orders&order={r['id']}", entity_type="stock_order") for r in rows]
 
 
 def _r_deliveries(user) -> List[Dict[str, Any]]:
@@ -733,7 +740,7 @@ def _r_deliveries(user) -> List[Dict[str, Any]]:
                           ORDER BY r.expected_date""", (t + dt.timedelta(days=2),))
     return [_item(r["id"], f"{'Overdue delivery' if r['expected_date'] < t else 'Delivery due'}: {r['name']}",
                   f"{float(r['requested_qty']):g} units from {r['supplier'] or 'supplier'}", r["expected_date"],
-                  r["expected_date"] < t, "/operations/purchase-orders?tab=orders", "stock_order") for r in rows]
+                  r["expected_date"] < t, f"/operations/purchase-orders?tab=orders&order={r['id']}", "stock_order") for r in rows]
 
 
 _QUALITY_KINDS = {"batch": "Batch to release", "recall": "Open recall", "audit": "Audit", "maintenance": "Maintenance",
@@ -770,7 +777,8 @@ def _r_bills_due(user) -> List[Dict[str, Any]]:
         if r["balance"] > 0 and r["due_date"] and t <= r["due_date"] <= t + dt.timedelta(days=7):
             out.append(_item(f"{r['supplier_id']}:{r['doc_number']}", f"Supplier payment due: {r['name'] or 'supplier'}",
                              f"{r['doc_number']} · ₦{r['balance']:,.0f}", r["due_date"], False,
-                             "/finance/books#/finance/books/payables", "bill"))
+                             f"/finance/books/purchases?open=bill:{r['doc_id']}" if r.get("doc_type") == "BILL" and r.get("doc_id")
+                             else f"/finance/books/purchases?open=supplier:{r['supplier_id']}", "bill"))
     return sorted(out, key=lambda i: i["due"])
 
 
@@ -1088,11 +1096,50 @@ _INBOX_FILTERS = {
 }
 
 
+# A notification whose record has been dealt with stops asking for attention (client, 30 Nov: approved invoices
+# still sat in the inbox as "waiting for your approval"). Checked whenever someone's inbox, bell or day is read,
+# so it holds however the record was dealt with (Frontdesk, ACE Books, a voided invoice, a script).
+_RESOLVED_SQL = """
+UPDATE staff_notifications n SET resolved_at = now(), read_at = COALESCE(n.read_at, now())
+ WHERE n.resolved_at IS NULL AND n.subject_id IS NOT NULL {who} AND (
+       (n.subject_type = 'frontdesk_invoice' AND NOT EXISTS (
+            SELECT 1 FROM frontdesk_invoices f WHERE f.id::text = n.subject_id
+               AND f.status IN ('draft', 'qc_pending', 'qc_passed', 'qc_failed', 'finance_pending')))
+    OR (n.subject_type = 'task' AND n.kind IN ('assigned', 'reminder', 'escalation') AND EXISTS (
+            SELECT 1 FROM placeware_tasks t WHERE t.id::text = n.subject_id AND t.status IN ('completed', 'cancelled')))
+    OR (n.subject_type = 'request' AND n.kind IN ('request', 'escalation') AND EXISTS (
+            SELECT 1 FROM staff_requests r WHERE r.id::text = n.subject_id AND r.status IN ('responded', 'closed', 'declined')))
+    OR (n.subject_type = 'recall' AND EXISTS (
+            SELECT 1 FROM fin_recalls x WHERE x.id::text = n.subject_id AND x.status IN ('CLOSED', 'VOID'))))"""
+
+
+def sweep_resolved(user_id: Optional[str] = None) -> int:
+    """Mark resolved the notifications (one person's, or everyone's) whose record is dealt with. Runs across both
+    branches: an admin working in Lagos must not have an Abuja invoice look "gone" just because Lagos cannot see it."""
+    from src import branch
+    try:
+        with branch.unscoped(), tx() as conn:
+            if user_id:
+                return ex(conn, _RESOLVED_SQL.format(who="AND n.user_id = %s::uuid"), (user_id,))
+            return ex(conn, _RESOLVED_SQL.format(who=""))
+    except Exception as exc:  # never break the inbox over this
+        logging.getLogger(__name__).warning("resolving notifications failed: %s", exc)
+        return 0
+
+
+def resolve_subject(conn, subject_type: str, subject_id: str) -> int:
+    """Resolve every open notification about one record now (e.g. an invoice changed and re-sent to Finance: the
+    old "waiting for your approval" gives way to the new one)."""
+    return ex(conn, """UPDATE staff_notifications SET resolved_at=now(), read_at=COALESCE(read_at, now())
+                       WHERE subject_type=%s AND subject_id=%s AND resolved_at IS NULL""", (subject_type, str(subject_id)))
+
+
 def inbox(user: Dict[str, Any], flt: str = "all") -> Dict[str, Any]:
     me = _me(user)
     where = _INBOX_FILTERS.get(flt, "TRUE")
+    sweep_resolved(me)
     with tx() as conn:
-        rows = q(conn, f"""SELECT id, kind, level, title, body, link_type, link_id, actor::text AS actor, read_at, created_at
+        rows = q(conn, f"""SELECT id, kind, level, title, body, link_type, link_id, actor::text AS actor, read_at, resolved_at, created_at
                            FROM staff_notifications WHERE user_id=%s AND {where} AND created_at > now() - interval '60 days'
                            ORDER BY created_at DESC LIMIT 200""", (me,))
         counts = q1(conn, f"""SELECT COUNT(*) FILTER (WHERE read_at IS NULL) AS unread,
@@ -1328,6 +1375,7 @@ def work_journal(user: Dict[str, Any], rng: str = "today") -> List[Dict[str, Any
 # ---------------------------------------------------------------------------
 
 def my_day(user: Dict[str, Any]) -> Dict[str, Any]:
+    sweep_resolved(_me(user))
     me = _me(user)
     t = today()
     t0, t1 = local_midnight(t), local_midnight(t + dt.timedelta(days=1))

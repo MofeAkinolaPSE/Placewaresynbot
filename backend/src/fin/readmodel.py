@@ -163,7 +163,8 @@ def ap_rows(on: Optional[dt.date] = None) -> List[Dict[str, Any]]:
         e = resolve_entity(conn, None)
         names = {str(r["id"]): r["name"] for r in q(conn, "SELECT id, name FROM suppliers")}
         return [{"supplier_id": str(i["supplier_id"]), "name": names.get(str(i["supplier_id"])), "doc_type": i["doc_type"],
-                 "doc_number": i["doc_number"], "due_date": i["due_date"], "balance": float(money(i["open_amount"]))}
+                 "doc_number": i["doc_number"], "doc_id": str(i["doc_id"]) if i.get("doc_id") else None,
+                 "due_date": i["due_date"], "balance": float(money(i["open_amount"]))}
                 for i in reports.ap_open_items(conn, e, on)]
 
 
