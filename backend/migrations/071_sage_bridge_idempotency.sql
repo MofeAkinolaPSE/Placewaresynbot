@@ -48,6 +48,25 @@ COMMENT ON COLUMN sage_inventory_movements.quantity_delta IS
     'to on-hand quantity — do not negate again.';
 
 -- ── Extra columns on the invoice cache ──────────────────────────────────────
+-- The base table is defined in 080_sage_integration_tables.sql, which sorts
+-- after this file. Create it here (same definition) so a fresh database can
+-- run the migrations in order; 080's CREATE TABLE IF NOT EXISTS is then a no-op.
+CREATE TABLE IF NOT EXISTS sage_invoices_cache (
+    sage_id         TEXT        PRIMARY KEY,
+    customer_id     TEXT,
+    date            DATE,
+    due_date        DATE,
+    invoice_number  TEXT,
+    po_number       TEXT,
+    total_amount    NUMERIC(18,4) DEFAULT 0,
+    amount_paid     NUMERIC(18,4) DEFAULT 0,
+    amount_due      NUMERIC(18,4) DEFAULT 0,
+    is_paid         BOOLEAN DEFAULT FALSE,
+    note            TEXT,
+    lines           JSONB,
+    synced_at       TIMESTAMPTZ DEFAULT now()
+);
+
 ALTER TABLE sage_invoices_cache
     ADD COLUMN IF NOT EXISTS customer_name   TEXT,
     ADD COLUMN IF NOT EXISTS subtotal        NUMERIC,
