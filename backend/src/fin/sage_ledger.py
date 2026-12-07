@@ -102,7 +102,8 @@ SIGNATURES: List[Tuple[str, Tuple[str, ...], Tuple[str, ...]]] = [
     ("ITEM_COSTING", ("item id", "qty received", "cost of sales"), ()),
     ("ITEM_MASTER", ("item id", "item description", "item class", "sales acct"), ()),
     ("CUSTOMER_LIST", ("customer id", "customer", "telephone 1"), ("invoice/cm #", "date", "amount due")),
-    ("VENDOR_LIST", ("vendor id", "vendor", "address line 1"), ("date",)),
+    # Abuja's Vendor List export has no address columns (Vendor ID, Vendor, Contact, Telephone 1, Tax Id No)
+    ("VENDOR_LIST", ("vendor id", "vendor", "telephone 1"), ("date", "trans no", "invoice/cm #", "amount due", "balance")),
 ]
 
 
@@ -142,7 +143,11 @@ def _register(conn, ctx, kind: str, file_name: str, f: Optional[dt.date], t: Opt
 
 
 def _finish(conn, ctx, load_id: str, kind: str, file_name: str, summary: Dict[str, Any]) -> Dict[str, Any]:
-    ex(conn, "UPDATE fin_sage_loads SET summary=%s WHERE id=%s", (jsonb(summary), load_id))
+    # Master lists (items, customers, vendors) register 0 rows up front: count what they created / updated,
+    # so "Sage history in ACE Books" does not show a successful load as 0 rows.
+    n = int(summary.get("created") or 0) + int(summary.get("updated") or 0)
+    ex(conn, "UPDATE fin_sage_loads SET summary=%s, row_count=CASE WHEN row_count=0 THEN %s ELSE row_count END WHERE id=%s",
+       (jsonb(summary), n, load_id))
     audit.record(conn, ctx, "SAGE_HISTORY_LOADED", "sage_load", load_id, ref=f"{kind} {file_name}", metadata=summary)
     return {"kind": kind, "file": file_name, "load_id": load_id, **summary}
 

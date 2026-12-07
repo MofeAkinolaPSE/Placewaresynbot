@@ -28,9 +28,10 @@ import logging
 import re
 import time
 from collections import defaultdict
-from typing import Any, Callable, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
+from src import branch
 from src.fin.db import ex, q, q1, tx
 
 TZ = ZoneInfo("Africa/Lagos")
@@ -135,10 +136,12 @@ def journal(conn, user_id: str, kind: str, summary: str, entity_type: Optional[s
 
 def notify(conn, user_ids: Iterable[Optional[str]], kind: str, level: str, title: str, body: Optional[str] = None,
            link_type: Optional[str] = None, link_id: Optional[str] = None, actor: Optional[str] = None,
-           subject_type: Optional[str] = None, subject_id: Optional[str] = None) -> int:
+           subject_type: Optional[str] = None, subject_id: Optional[str] = None, branch_id: Optional[str] = None) -> int:
     """`subject_type` / `subject_id`: the record the notification is about (frontdesk_invoice, recall, ...). Once that
     record is dealt with, the notification resolves itself for everyone (sweep_resolved). Tasks and requests are
-    their own subject (link_type / link_id)."""
+    their own subject (link_type / link_id).
+    `branch_id`: set for branch business (an invoice, a recall) - shown only while that branch is selected. Leave it
+    empty for personal items (tasks, requests, messages), which show in every branch (migration 154)."""
     if not subject_id and link_type in ("task", "request") and link_id:
         subject_type, subject_id = link_type, str(link_id)
     n = 0
@@ -146,10 +149,11 @@ def notify(conn, user_ids: Iterable[Optional[str]], kind: str, level: str, title
     for uid in {str(u) for u in user_ids if u and _is_uuid(u)}:
         if actor and uid == str(actor):
             continue
-        ex(conn, """INSERT INTO staff_notifications (user_id, kind, level, title, body, link_type, link_id, actor, subject_type, subject_id)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+        ex(conn, """INSERT INTO staff_notifications (user_id, kind, level, title, body, link_type, link_id, actor, subject_type, subject_id,
+                                                     branch_id)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
            (uid, kind, level, title[:300], (body or "")[:1000] or None, link_type, link_id, actor, subject_type,
-            str(subject_id) if subject_id else None))
+            str(subject_id) if subject_id else None, str(branch_id) if branch_id else None))
         told.append(uid)
         n += 1
     # Things to act on also go to the person's phone / desktop if they turned notifications on (client, 6 Nov).
@@ -1134,17 +1138,27 @@ def resolve_subject(conn, subject_type: str, subject_id: str) -> int:
                        WHERE subject_type=%s AND subject_id=%s AND resolved_at IS NULL""", (subject_type, str(subject_id)))
 
 
+def _in_branch() -> Tuple[str, tuple]:
+    """Notifications for the branch being worked in: its own branch business plus personal items (no branch).
+    Outside a branch (scripts, background jobs) everything."""
+    e = branch.current()
+    if not e:
+        return "TRUE", ()
+    return "(branch_id IS NULL OR branch_id = %s::uuid)", (str(e),)
+
+
 def inbox(user: Dict[str, Any], flt: str = "all") -> Dict[str, Any]:
     me = _me(user)
     where = _INBOX_FILTERS.get(flt, "TRUE")
+    here, here_p = _in_branch()
     sweep_resolved(me)
     with tx() as conn:
         rows = q(conn, f"""SELECT id, kind, level, title, body, link_type, link_id, actor::text AS actor, read_at, resolved_at, created_at
-                           FROM staff_notifications WHERE user_id=%s AND {where} AND created_at > now() - interval '60 days'
-                           ORDER BY created_at DESC LIMIT 200""", (me,))
+                           FROM staff_notifications WHERE user_id=%s AND {here} AND {where} AND created_at > now() - interval '60 days'
+                           ORDER BY created_at DESC LIMIT 200""", (me, *here_p))
         counts = q1(conn, f"""SELECT COUNT(*) FILTER (WHERE read_at IS NULL) AS unread,
                                      {', '.join(f"COUNT(*) FILTER (WHERE read_at IS NULL AND {w}) AS {k}" for k, w in _INBOX_FILTERS.items())}
-                              FROM staff_notifications WHERE user_id=%s""", (me,))
+                              FROM staff_notifications WHERE user_id=%s AND {here}""", (me, *here_p))
         names = _names(conn, [r["actor"] for r in rows])
     for r in rows:
         r["actor_name"] = names.get(r["actor"]) if r["actor"] else "ACE"
@@ -1387,10 +1401,12 @@ def my_day(user: Dict[str, Any]) -> Dict[str, Any]:
                             WHERE start_time >= %s AND start_time < %s
                               AND (created_by=%s OR attendees::text ILIKE %s OR event_type IN ('holiday'))
                             ORDER BY start_time""", (t0, t1, me, f"%{me}%"))
-        unread = q1(conn, """SELECT COUNT(*) AS n, COUNT(*) FILTER (WHERE level IN ('critical','action')) AS action
-                             FROM staff_notifications WHERE user_id=%s AND read_at IS NULL""", (me,))
-        attention = q(conn, """SELECT id, kind, level, title, body, link_type, link_id, created_at FROM staff_notifications
-                               WHERE user_id=%s AND read_at IS NULL ORDER BY (level IN ('critical','action')) DESC, created_at DESC LIMIT 8""", (me,))
+        here, here_p = _in_branch()
+        unread = q1(conn, f"""SELECT COUNT(*) AS n, COUNT(*) FILTER (WHERE level IN ('critical','action')) AS action
+                              FROM staff_notifications WHERE user_id=%s AND read_at IS NULL AND {here}""", (me, *here_p))
+        attention = q(conn, f"""SELECT id, kind, level, title, body, link_type, link_id, created_at FROM staff_notifications
+                                WHERE user_id=%s AND read_at IS NULL AND {here}
+                                ORDER BY (level IN ('critical','action')) DESC, created_at DESC LIMIT 8""", (me, *here_p))
         journal_today = q(conn, """SELECT kind, summary, occurred_at FROM staff_work_events WHERE user_id=%s AND occurred_at >= %s
                                    ORDER BY occurred_at DESC LIMIT 12""", (me, t0))
     tasks = list_tasks(user)

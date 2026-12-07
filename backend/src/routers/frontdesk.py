@@ -81,7 +81,7 @@ def _notify_roles(roles: set, title: str, body: str, path: str, actor: Optional[
             if subject:
                 resolve_subject(conn, *subject)   # an earlier "waiting for you" about the same record gives way to this one
             notify(conn, ids, kind, "action", branch.tag(title, e), body, "path", branch.link(path, e), actor,
-                   subject_type=subject[0] if subject else None, subject_id=subject[1] if subject else None)
+                   subject_type=subject[0] if subject else None, subject_id=subject[1] if subject else None, branch_id=e)
     except Exception as exc:  # a notification must never block the workflow
         logger.warning("frontdesk notification failed: %s", exc)
 
@@ -137,7 +137,8 @@ def _notify_users(user_ids: list, title: str, body: str, path: str, actor: Optio
         from src.fin.db import tx
         from src.services.staff_workspace import notify
         with tx() as conn:
-            notify(conn, user_ids, kind, "info", branch.tag(title), body, "path", branch.link(path), actor)
+            notify(conn, user_ids, kind, "info", branch.tag(title), body, "path", branch.link(path), actor,
+                   branch_id=branch.current())
     except Exception as exc:
         logger.warning("frontdesk notification failed: %s", exc)
 

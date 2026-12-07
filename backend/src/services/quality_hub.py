@@ -283,8 +283,11 @@ def notify_recall(conn, title: str, body: str, actor: Optional[str], recall_id: 
                if r["id"] != str(actor or "")]
         # opens the recall itself; resolves itself once the recall is closed or voided
         path = f"/quality-control?tab=recalls&open=recall:{recall_id}" if recall_id else "/quality-control?tab=recalls"
-        notify(conn, ids, "recall", "action", title, body, "path", path, actor,
-               subject_type="recall" if recall_id else None, subject_id=str(recall_id) if recall_id else None)
+        from src import branch
+        e = branch.current()
+        notify(conn, ids, "recall", "action", branch.tag(title, e), body, "path", branch.link(path, e), actor,
+               subject_type="recall" if recall_id else None, subject_id=str(recall_id) if recall_id else None,
+               branch_id=e)   # a recall is branch business: shown only in its own branch (migration 154)
         with conn.cursor() as cur:
             cur.execute("RELEASE SAVEPOINT recall_notify")
     except Exception:

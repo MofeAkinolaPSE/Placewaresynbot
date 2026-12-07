@@ -24,9 +24,12 @@ def live() -> bool:
     try:
         with tx() as conn:
             e = resolve_entity(conn, None)
+            # Opened by the migration's OPENING journal, or by "Bring ACE up to date from Sage" (rollover.py),
+            # which sets the hand-over (history_until) and posts ADJUSTMENT journals - never an OPENING one.
             r = q1(conn, """SELECT s.cutover_date,
-                                   EXISTS (SELECT 1 FROM fin_journals j WHERE j.legal_entity_id=s.legal_entity_id
-                                           AND j.journal_type='OPENING' AND j.status='POSTED') AS opened
+                                   s.history_until IS NOT NULL
+                                   OR EXISTS (SELECT 1 FROM fin_journals j WHERE j.legal_entity_id=s.legal_entity_id
+                                              AND j.journal_type='OPENING' AND j.status='POSTED') AS opened
                             FROM fin_settings s WHERE s.legal_entity_id=%s""", (e,))
             return bool(r and r["cutover_date"] and r["opened"])
     except Exception:

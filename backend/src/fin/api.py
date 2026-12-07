@@ -117,7 +117,10 @@ def get_context(request: Request):
                 "settings": setup.get_settings(conn, ctx.entity_id),
                 "setup": {"accounts": q1(conn, "SELECT COUNT(*) n FROM fin_accounts WHERE legal_entity_id=%s", (ctx.entity_id,))["n"],
                           "fiscal_years": q1(conn, "SELECT COUNT(*) n FROM fin_fiscal_years WHERE legal_entity_id=%s", (ctx.entity_id,))["n"],
-                          "opening_posted": bool(q1(conn, "SELECT 1 FROM fin_journals WHERE legal_entity_id=%s AND journal_type='OPENING' AND status='POSTED'", (ctx.entity_id,))),
+                          # the migration's OPENING journal, or a "Bring ACE up to date" roll-forward (sets the hand-over)
+                          "opening_posted": bool(q1(conn, """SELECT 1 FROM fin_journals WHERE legal_entity_id=%s AND journal_type='OPENING' AND status='POSTED'
+                                                             UNION ALL SELECT 1 FROM fin_settings WHERE legal_entity_id=%s AND history_until IS NOT NULL""",
+                                                    (ctx.entity_id, ctx.entity_id))),
                           "products": q1(conn, "SELECT COUNT(*) n FROM fin_products WHERE legal_entity_id=%s", (ctx.entity_id,))["n"]}}
     return _run(request, fn)
 
