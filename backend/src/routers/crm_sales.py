@@ -604,7 +604,7 @@ def get_weekly_report(
                     "report_data":  report_data,
                     "generated_at": dt.datetime.utcnow().isoformat() + "Z",
                 },
-                on_conflict="week_start",
+                on_conflict="legal_entity_id,week_start",   # one report per branch per week (migration 156)
             ).execute()
         except Exception as cache_err:
             logger.warning("Failed to cache weekly report: %s", cache_err)

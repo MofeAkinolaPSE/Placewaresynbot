@@ -542,7 +542,7 @@ def generate_executive_briefing(client: DBClient = db) -> Dict[str, Any]:
     try:
         client.table(TABLE_BRIEFINGS).upsert(
             {"report_date": datetime.now().date().isoformat(), "content": briefing},
-            on_conflict="report_date"
+            on_conflict="legal_entity_id,report_date"   # one briefing per branch per day (migration 156)
         ).execute()
     except Exception as e:
         logger.warning(f"Failed to cache briefing: {e}")
